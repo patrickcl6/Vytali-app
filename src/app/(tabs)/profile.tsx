@@ -77,7 +77,7 @@ export default function ProfileScreen() {
         {calendarSupported ? (
           <>
             <Muted>
-              Puts the next {SYNC_DAYS / 7} weeks of sessions in your phone's calendar at your preferred time, with a reminder 30 min before.
+              Puts the next {SYNC_DAYS / 7} weeks of sessions in your phone&apos;s calendar at your preferred time, with a reminder 30 min before.
               Shows up in Google Calendar if your Google account is on this phone.
             </Muted>
             {calendar.lastSync ? <Muted style={{ fontSize: 12 }}>Last synced {new Date(calendar.lastSync).toLocaleString()}</Muted> : null}

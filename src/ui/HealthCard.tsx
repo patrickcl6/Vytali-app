@@ -28,11 +28,11 @@ export function HealthCard() {
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [showHow, setShowHow] = useState(false);
 
-  const run = async (fn: () => Promise<number>) => {
+  const run = async (fn: () => Promise<{ activities: unknown[] }>) => {
     setBusy(true);
     setMsg(null);
     try {
-      const n = await fn();
+      const n = (await fn()).activities.length;
       setMsg({ text: n ? `Found ${n} workouts. Matching sessions are marked done automatically.` : 'Connected. No workouts found yet in the last 60 days.' });
     } catch (e) {
       setMsg({ text: e instanceof Error ? e.message : 'Could not read Apple Health.', error: true });

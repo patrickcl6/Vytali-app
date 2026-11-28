@@ -33,9 +33,10 @@ export default function TabsLayout() {
   useHealthAutoSync();
   if (hydrated && !profile) return <Redirect href="/onboarding" />;
 
-  const icon =
-    (name: keyof typeof Ionicons.glyphMap) =>
-    ({ color, size }: { color: unknown; size: number }) => <Ionicons name={name} color={color as string} size={size} />;
+  const icon = (name: keyof typeof Ionicons.glyphMap) =>
+    function TabIcon({ color, size }: { color: unknown; size: number }) {
+      return <Ionicons name={name} color={color as string} size={size} />;
+    };
 
   return (
     <Tabs

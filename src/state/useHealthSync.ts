@@ -1,26 +1,32 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect } from 'react';
 import { AppState } from 'react-native';
 
 import { addDays, parseISODate, today } from '../engine/dates';
 import { fetchActivities, fetchMetrics, healthSupported, onNewWorkouts, requestHealthAccess } from '../lib/health';
+import type { Activity } from '../engine/activities';
+import type { HealthMetrics } from '../lib/health.types';
 import { useStore } from './store';
+
+export interface HealthSnapshot {
+  activities: Activity[];
+  metrics: HealthMetrics;
+}
 
 const HISTORY_DAYS = 60;
 
-/** Pulls workouts + metrics from Apple Health. Returns the number of workouts found. */
+/** Pulls workouts + metrics from Apple Health. */
 export function useHealthSync() {
-  const { health, setHealth, profile } = useStore();
-  const latest = useRef(health);
-  latest.current = health;
+  const { setHealth, profile } = useStore();
+  const planStart = profile?.planStart;
 
-  const sync = useCallback(async () => {
-    const from = profile?.planStart && profile.planStart < today() ? profile.planStart : today();
+  const sync = useCallback(async (): Promise<HealthSnapshot> => {
+    const from = planStart && planStart < today() ? planStart : today();
     const since = parseISODate(addDays(from, -HISTORY_DAYS));
     since.setHours(0, 0, 0, 0);
     const [activities, metrics] = await Promise.all([fetchActivities(since), fetchMetrics()]);
     setHealth({ connected: true, lastSync: new Date().toISOString(), activities, metrics });
-    return activities.length;
-  }, [profile?.planStart, setHealth]);
+    return { activities, metrics };
+  }, [planStart, setHealth]);
 
   const connect = useCallback(async () => {
     const ok = await requestHealthAccess();

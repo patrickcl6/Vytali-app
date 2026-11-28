@@ -43,3 +43,4 @@ yarn-error.*
 # generated native projects
 ios/
 android/
+node_modules

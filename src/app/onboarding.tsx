@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { addDays, dayShort, diffDays, formatDate, parseISODate, today, toISODate } from '../engine/dates';
@@ -8,7 +8,7 @@ import { RACE_LIST, RACES } from '../engine/races';
 import type { Level, Profile, RaceId, TimeOfDay, Weekday } from '../engine/types';
 import { fitnessFromActivities } from '../engine/activities';
 import { useStore } from '../state/store';
-import { useHealthSync } from '../state/useHealthSync';
+import { useHealthSync, type HealthSnapshot } from '../state/useHealthSync';
 import { Body, Button, Card, Chip, Field, H1, H2, Label, Muted, Progress, Row, Screen, Wrap } from '../ui/kit';
 import { colors, space } from '../ui/theme';
 
@@ -60,15 +60,15 @@ export default function Onboarding() {
   const [budget, setBudget] = useState(String(profile?.budget ?? 150));
   const [owned, setOwned] = useState<string[]>(profile?.ownedGear ?? []);
 
-  useEffect(() => {
-    if (!health.connected) return;
-    const f = fitnessFromActivities(health.activities, today());
+  const applyHealth = (snap: HealthSnapshot) => {
+    const f = fitnessFromActivities(snap.activities, today());
     if (f) {
       setWeeklyHours(String(f.weeklyHours));
       setLongest(String(f.longestMinutes));
     }
-    if (health.metrics.weightKg) setWeight(String(health.metrics.weightKg));
-  }, [health.connected, health.lastSync]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (snap.metrics.weightKg) setWeight(String(snap.metrics.weightKg));
+    return f;
+  };
 
   const dateOk = isValidDate(raceDate) && diffDays(raceDate, today()) > 0;
   const weeksOut = dateOk ? Math.floor(diffDays(raceDate, today()) / 7) : 0;
@@ -184,8 +184,13 @@ export default function Onboarding() {
                 title={health.connected ? 'Refresh from Apple Health' : 'Connect Apple Health'}
                 onPress={async () => {
                   try {
-                    await (health.connected ? healthSync.sync() : healthSync.connect());
-                    setHealthMsg('Connected — values below come from your workouts.');
+                    const snap = await (health.connected ? healthSync.sync() : healthSync.connect());
+                    const f = applyHealth(snap);
+                    setHealthMsg(
+                      f
+                        ? `Filled from ${f.sources.join(', ')} — check the values below.`
+                        : 'Connected, but no workouts in the last 4 weeks. Enter your values below.',
+                    );
                   } catch (e) {
                     setHealthMsg(e instanceof Error ? e.message : 'Could not read Apple Health.');
                   }
