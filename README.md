@@ -1,0 +1,31 @@
+# Vytali — your race, managed
+
+Expo (React Native + TypeScript) app for iOS, Android and web.
+
+## What works now
+- **Onboarding:** race (5K → 70.3, HYROX), date, fitness level, current volume, optional body metrics, training days and time, budget, gear you already own
+- **Plan engine** (`src/engine/plan.ts`): periodized base → build → peak → taper → race week; 3:1 load/recovery; long sessions progress from the user's current longest; respects available days and per-day time caps
+- **Recalibration:** missed key sessions move to the next easy day; 2 misses in a week ease the next week; fatigue, busy, sick and injury each rebuild the sessions ahead
+- **Calendar:** writes the next 4 weeks to the phone calendar (shows in Google Calendar if the account is on the phone) and re-syncs automatically when the plan changes. A full-plan `.ics` export works everywhere.
+- **Fuel & gear:** cheapest adequate option within budget; premium tiers are shown as "skip"; gel count is sized from the real plan; race-day carb load is sized by body weight
+- Local persistence (AsyncStorage); 9 engine unit tests
+
+## Run
+```bash
+npm install
+npm test            # engine tests
+npm run typecheck
+npx expo start      # press w for web; scan QR with a dev build on a phone
+```
+`expo-calendar` needs a development build on a phone (`npx eas-cli build --profile development`); Expo Go will not have it.
+
+## To App Store
+1. Apple Developer account (individual) → `npx eas-cli login` → `npx eas-cli build -p ios` → `npx eas-cli submit -p ios`
+2. App Store Connect: privacy policy URL, screenshots, health/fitness disclaimer, subscription products
+
+## Next
+- Accounts + cloud sync (Supabase), Sign in with Apple
+- Subscription paywall (RevenueCat, 1-month free trial → $15/mo)
+- Apple Health: auto-mark sessions done (`@kingstinct/react-native-healthkit`)
+- Push reminders, app icon and splash
+- v1.1: Strava, Garmin, live deal sourcing
