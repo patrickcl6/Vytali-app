@@ -52,6 +52,12 @@
     ],
     "experiments": {
       "typedRoutes": false
+    },
+    "owner": "patrick16s-team",
+    "extra": {
+      "eas": {
+        "projectId": "d8c5b762-2f92-4f6e-92a4-43fcc2357db4"
+      }
     }
   }
 }
