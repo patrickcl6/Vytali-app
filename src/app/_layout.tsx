@@ -2,6 +2,7 @@ import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { AuthProvider } from '../state/auth';
 import { StoreProvider } from '../state/store';
 import { colors } from '../ui/theme';
 
@@ -14,6 +15,7 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <StoreProvider>
+        <AuthProvider>
         <ThemeProvider value={theme}>
           <StatusBar style="light" />
           <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
@@ -23,6 +25,7 @@ export default function RootLayout() {
             <Stack.Screen name="report" options={{ presentation: 'modal' }} />
           </Stack>
         </ThemeProvider>
+        </AuthProvider>
       </StoreProvider>
     </SafeAreaProvider>
   );

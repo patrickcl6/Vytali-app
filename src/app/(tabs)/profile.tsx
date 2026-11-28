@@ -6,6 +6,7 @@ import { dayShort, formatDate, today } from '../../engine/dates';
 import { RACES } from '../../engine/races';
 import { calendarSupported, exportICS, removeFromDeviceCalendar, SYNC_DAYS, syncToDeviceCalendar } from '../../lib/calendar';
 import { useStore } from '../../state/store';
+import { AccountCard } from '../../ui/AccountCard';
 import { HealthCard } from '../../ui/HealthCard';
 import { Badge, Body, Button, Card, Divider, H1, Label, Muted, Row, Screen } from '../../ui/kit';
 import { colors, space } from '../../ui/theme';
@@ -92,6 +93,8 @@ export default function ProfileScreen() {
       </Card>
 
       <HealthCard />
+
+      <AccountCard />
 
 
       {recent.length ? (

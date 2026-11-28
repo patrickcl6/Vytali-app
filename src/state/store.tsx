@@ -29,6 +29,14 @@ interface State {
   log: SessionLog; // manual logs
   calendar: CalendarState;
   health: HealthState;
+  /** last time plan inputs/history changed on this device (drives cloud sync) */
+  modifiedAt?: string;
+}
+
+export interface SyncedData {
+  profile?: Profile;
+  adjustments: Adjustment[];
+  log: SessionLog;
 }
 
 type Action =
@@ -39,6 +47,7 @@ type Action =
   | { type: 'clearStatus'; sessionId: string }
   | { type: 'setCalendar'; calendar: CalendarState }
   | { type: 'setHealth'; health: HealthState }
+  | { type: 'applyRemote'; data: SyncedData; updatedAt: string }
   | { type: 'reset' };
 
 const initial: State = {
@@ -51,8 +60,24 @@ const initial: State = {
 
 const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
+const DATA_ACTIONS: Action['type'][] = ['setProfile', 'addAdjustment', 'setStatus', 'clearStatus', 'reset'];
+
 function reducer(state: State, action: Action): State {
+  const next = baseReducer(state, action);
+  if (DATA_ACTIONS.includes(action.type)) return { ...next, modifiedAt: new Date().toISOString() };
+  return next;
+}
+
+function baseReducer(state: State, action: Action): State {
   switch (action.type) {
+    case 'applyRemote':
+      return {
+        ...state,
+        profile: action.data.profile,
+        adjustments: action.data.adjustments ?? [],
+        log: action.data.log ?? {},
+        modifiedAt: action.updatedAt,
+      };
     case 'hydrate':
       return { ...state, ...action.state, hydrated: true };
     case 'setProfile':
@@ -96,6 +121,7 @@ interface Store extends State {
   /** sessionId -> matched activity */
   matched: Record<string, Activity>;
   setHealth: (h: HealthState) => void;
+  applyRemote: (data: SyncedData, updatedAt: string) => void;
   setProfile: (p: Profile) => void;
   addAdjustment: (a: Omit<Adjustment, 'id' | 'createdAt'>) => void;
   setStatus: (s: Session, status: SessionStatus) => void;
@@ -147,6 +173,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return s;
   }, [state.log, matched]);
 
+  const applyRemote = useCallback(
+    (data: SyncedData, updatedAt: string) => dispatch({ type: 'applyRemote', data, updatedAt }),
+    [],
+  );
   const setHealth = useCallback((health: HealthState) => dispatch({ type: 'setHealth', health }), []);
   const setProfile = useCallback((profile: Profile) => dispatch({ type: 'setProfile', profile }), []);
   const addAdjustment = useCallback(
@@ -159,7 +189,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const setCalendar = useCallback((calendar: CalendarState) => dispatch({ type: 'setCalendar', calendar }), []);
   const reset = useCallback(() => dispatch({ type: 'reset' }), []);
 
-  const value: Store = { ...state, plan, status, matched, setHealth, setProfile, addAdjustment, setStatus, clearStatus, setCalendar, reset };
+  const value: Store = { ...state, plan, status, matched, setHealth, applyRemote, setProfile, addAdjustment, setStatus, clearStatus, setCalendar, reset };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
