@@ -52,6 +52,7 @@ export function SessionCard({
             <Muted style={{ color }}>{session.intensity}</Muted>
             {session.key ? <Badge text="key" /> : null}
           </Row>
+          {session.target ? <Muted style={{ color: colors.accent, fontWeight: '600' }}>{session.target}</Muted> : null}
         </View>
         {status === 'done' ? <Ionicons name="checkmark-circle" size={24} color={colors.green} /> : null}
         {status === 'missed' ? <Ionicons name="close-circle" size={24} color={colors.red} /> : null}

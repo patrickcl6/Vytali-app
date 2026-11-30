@@ -29,6 +29,8 @@ export interface Profile {
   weekendMaxMinutes: number;
   budget: number; // USD for gear + fuel until race day
   ownedGear: string[]; // gear item ids the user already has
+  /** optional recent race result, the most accurate fitness signal */
+  recentRace?: { distanceKm: number; minutes: number };
   heightCm?: number;
   weightKg?: number;
   bodyFatPct?: number;
@@ -63,6 +65,7 @@ export interface Session {
   fuel?: string;
   key: boolean;
   adjusted?: string; // human-readable reason if changed by recalibration
+  target?: string; // concrete pace target, e.g. "Easy 6:10–6:40 /km"
 }
 
 export type Phase = 'base' | 'build' | 'peak' | 'taper' | 'race';

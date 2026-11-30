@@ -3,6 +3,7 @@ import React from 'react';
 import { View } from 'react-native';
 
 import { addDays, diffDays, formatDate, formatMinutes, today } from '../../engine/dates';
+import { formatDuration } from '../../engine/paces';
 import { weekOf } from '../../engine/plan';
 import { RACES } from '../../engine/races';
 import { useStore } from '../../state/store';
@@ -13,7 +14,7 @@ import { colors, space } from '../../ui/theme';
 const PHASE_LABEL = { base: 'Base', build: 'Build', peak: 'Peak', taper: 'Taper', race: 'Race week' } as const;
 
 export default function Today() {
-  const { profile, plan, status: log, matched, setStatus, clearStatus } = useStore();
+  const { profile, plan, paces, status: log, matched, setStatus, clearStatus } = useStore();
   if (!profile || !plan) return <Screen><Muted>Loading…</Muted></Screen>;
 
   const t = today();
@@ -45,6 +46,15 @@ export default function Today() {
           </View>
           {week ? <Badge text={PHASE_LABEL[week.phase] + (week.deload ? ' · recovery' : '')} /> : null}
         </Row>
+        {paces?.predictedRunMinutes ? (
+          <Row style={{ justifyContent: 'space-between' }}>
+            <Muted>{spec.sport === 'tri' ? 'Predicted run leg' : 'Predicted finish'}</Muted>
+            <Body style={{ fontWeight: '700' }}>
+              {formatDuration(paces.predictedRunMinutes)}
+              <Muted style={{ fontSize: 12 }}>{paces.source === 'race' ? '  from your race result' : '  from your recent runs'}</Muted>
+            </Body>
+          </Row>
+        ) : null}
         {week ? (
           <>
             <Row style={{ justifyContent: 'space-between' }}>

@@ -2,6 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer } from 'react';
 
 import { matchActivities, type Activity } from '../engine/activities';
+import { today as todayISO } from '../engine/dates';
+import { applyPaces, buildPaceProfile, type PaceProfile } from '../engine/paces';
 import { buildPlan } from '../engine/plan';
 import type { HealthMetrics } from '../lib/health.types';
 import type { Adjustment, Plan, Profile, Session, SessionLog, SessionStatus } from '../engine/types';
@@ -116,6 +118,8 @@ function baseReducer(state: State, action: Action): State {
 
 interface Store extends State {
   plan?: Plan;
+  /** pace zones + race prediction from a race result or Apple Health runs */
+  paces?: PaceProfile;
   /** manual logs + sessions auto-completed from Apple Health */
   status: SessionLog;
   /** sessionId -> matched activity */
@@ -150,9 +154,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     AsyncStorage.setItem(KEY, JSON.stringify(persist)).catch(() => {});
   }, [state]);
 
+  const paces = useMemo(
+    () => (state.profile ? buildPaceProfile(state.profile, state.health.activities, todayISO()) : undefined),
+    [state.profile, state.health.activities],
+  );
+
   const plan = useMemo(
-    () => (state.profile ? buildPlan(state.profile, state.adjustments) : undefined),
-    [state.profile, state.adjustments],
+    () => (state.profile ? applyPaces(buildPlan(state.profile, state.adjustments), paces, state.profile.race) : undefined),
+    [state.profile, state.adjustments, paces],
   );
 
   const matched = useMemo(() => {
@@ -189,7 +198,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const setCalendar = useCallback((calendar: CalendarState) => dispatch({ type: 'setCalendar', calendar }), []);
   const reset = useCallback(() => dispatch({ type: 'reset' }), []);
 
-  const value: Store = { ...state, plan, status, matched, setHealth, applyRemote, setProfile, addAdjustment, setStatus, clearStatus, setCalendar, reset };
+  const value: Store = { ...state, plan, paces, status, matched, setHealth, applyRemote, setProfile, addAdjustment, setStatus, clearStatus, setCalendar, reset };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

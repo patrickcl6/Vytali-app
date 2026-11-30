@@ -7,6 +7,7 @@ import { gearForRace } from '../engine/gear';
 import { RACE_LIST, RACES } from '../engine/races';
 import type { Level, Profile, RaceId, TimeOfDay, Weekday } from '../engine/types';
 import { fitnessFromActivities } from '../engine/activities';
+import { formatDuration } from '../engine/paces';
 import { useStore } from '../state/store';
 import { useHealthSync, type HealthSnapshot } from '../state/useHealthSync';
 import { Body, Button, Card, Chip, Field, H1, H2, Label, Muted, Progress, Row, Screen, Wrap } from '../ui/kit';
@@ -25,6 +26,23 @@ const TIMES: { id: TimeOfDay; label: string }[] = [
   { id: 'lunch', label: 'Lunch' },
   { id: 'evening', label: 'Evening' },
 ];
+
+const RESULT_DISTANCES = [
+  { km: 5, label: '5K' },
+  { km: 10, label: '10K' },
+  { km: 21.0975, label: 'Half marathon' },
+  { km: 42.195, label: 'Marathon' },
+];
+
+/** "25:30" → 25.5, "1:52:10" → 112.17 */
+function parseTime(t: string): number | undefined {
+  const parts = t.trim().split(':').map(Number);
+  if (parts.length < 2 || parts.length > 3 || parts.some((n) => !Number.isFinite(n) || n < 0)) return undefined;
+  const [h, m, sec] = parts.length === 3 ? parts : [0, parts[0], parts[1]];
+  if (sec >= 60 || (parts.length === 3 && m >= 60)) return undefined;
+  const minutes = h * 60 + m + sec / 60;
+  return minutes > 5 ? minutes : undefined;
+}
 
 const num = (s: string) => {
   const n = parseFloat(s.replace(',', '.'));
@@ -53,6 +71,8 @@ export default function Onboarding() {
   const [height, setHeight] = useState(profile?.heightCm ? String(profile.heightCm) : '');
   const [weight, setWeight] = useState(profile?.weightKg ? String(profile.weightKg) : '');
   const [bodyFat, setBodyFat] = useState(profile?.bodyFatPct ? String(profile.bodyFatPct) : '');
+  const [raceKm, setRaceKm] = useState<number | null>(profile?.recentRace?.distanceKm ?? null);
+  const [raceTime, setRaceTime] = useState(profile?.recentRace ? formatDuration(profile.recentRace.minutes) : '');
   const [days, setDays] = useState<Weekday[]>(profile?.availableDays ?? [1, 3, 5, 6]);
   const [time, setTime] = useState<TimeOfDay>(profile?.preferredTime ?? 'morning');
   const [weekdayMax, setWeekdayMax] = useState(String(profile?.weekdayMaxMinutes ?? 60));
@@ -104,6 +124,7 @@ export default function Onboarding() {
       heightCm: num(height),
       weightKg: num(weight),
       bodyFatPct: num(bodyFat),
+      recentRace: raceKm && parseTime(raceTime) ? { distanceKm: raceKm, minutes: parseTime(raceTime)! } : undefined,
     };
     setProfile(p);
     router.replace('/today');
@@ -201,6 +222,23 @@ export default function Onboarding() {
           ) : null}
           <Field label="Training per week right now" value={weeklyHours} onChangeText={setWeeklyHours} keyboardType="decimal-pad" suffix="hours" />
           <Field label="Longest session in the last month" value={longest} onChangeText={setLongest} keyboardType="number-pad" suffix="min" />
+          <H2>Recent race (optional)</H2>
+          <Muted>The most accurate way to set your paces and predict your finish time.</Muted>
+          <Wrap>
+            {RESULT_DISTANCES.map((d) => (
+              <Chip key={d.km} label={d.label} selected={raceKm === d.km} onPress={() => setRaceKm(raceKm === d.km ? null : d.km)} />
+            ))}
+          </Wrap>
+          {raceKm ? (
+            <Field
+              label="Finish time"
+              value={raceTime}
+              onChangeText={setRaceTime}
+              placeholder={raceKm >= 21 ? 'h:mm:ss' : 'mm:ss'}
+              keyboardType="numbers-and-punctuation"
+              hint={raceTime && !parseTime(raceTime) ? 'Use mm:ss or h:mm:ss' : undefined}
+            />
+          ) : null}
           <H2>Body (optional)</H2>
           <Muted>Used to size your fuel plan. Stored only on your phone.</Muted>
           <Row>
