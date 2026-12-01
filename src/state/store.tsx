@@ -3,12 +3,25 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 
 import { matchActivities, type Activity } from '../engine/activities';
 import { today as todayISO } from '../engine/dates';
+import {
+  activeGearEvents,
+  activeSessionEvents,
+  deriveFromEvents,
+  deriveGear,
+  uuid,
+  type AdjustReason,
+  type GearAction,
+  type GearEvent,
+  type PeriodType,
+  type SessionEvent,
+} from '../engine/events';
 import { applyPaces, buildPaceProfile, type PaceProfile } from '../engine/paces';
 import { buildPlan } from '../engine/plan';
-import type { HealthMetrics } from '../lib/health.types';
 import type { Adjustment, Plan, Profile, Session, SessionLog, SessionStatus } from '../engine/types';
+import type { HealthMetrics } from '../lib/health.types';
 
-const KEY = 'vytali/state/v1';
+const KEY = 'vytali/state/v2';
+const LEGACY_KEY = 'vytali/state/v1';
 
 export interface CalendarState {
   enabled: boolean;
@@ -24,112 +37,165 @@ export interface HealthState {
   metrics: HealthMetrics;
 }
 
-interface State {
-  hydrated: boolean;
-  profile?: Profile;
-  adjustments: Adjustment[];
-  log: SessionLog; // manual logs
-  calendar: CalendarState;
-  health: HealthState;
-  /** last time plan inputs/history changed on this device (drives cloud sync) */
-  modifiedAt?: string;
+export type GoalStatus = 'active' | 'finished' | 'ended';
+
+export interface Goal {
+  id: string;
+  profile: Profile;
+  status: GoalStatus;
+  finished?: boolean; // "Did you finish?" — the north-star answer
+  createdAt: string;
+  updatedAt: string;
+  synced?: boolean; // local only: this version is in the cloud
 }
 
-export interface SyncedData {
-  profile?: Profile;
-  adjustments: Adjustment[];
-  log: SessionLog;
+interface State {
+  hydrated: boolean;
+  goal?: Goal;
+  pastGoals: Goal[];
+  events: SessionEvent[]; // append-only
+  gearEvents: GearEvent[]; // append-only
+  calendar: CalendarState;
+  health: HealthState;
+}
+
+export interface RemoteData {
+  goal?: Goal;
+  pastGoals: Goal[];
+  events: SessionEvent[];
+  gearEvents: GearEvent[];
 }
 
 type Action =
   | { type: 'hydrate'; state: Partial<State> }
   | { type: 'setProfile'; profile: Profile }
-  | { type: 'addAdjustment'; adjustment: Adjustment }
-  | { type: 'setStatus'; session: Session; status: SessionStatus }
-  | { type: 'clearStatus'; sessionId: string }
+  | { type: 'addEvents'; events: SessionEvent[] }
+  | { type: 'addGearEvents'; events: GearEvent[] }
   | { type: 'setCalendar'; calendar: CalendarState }
   | { type: 'setHealth'; health: HealthState }
-  | { type: 'applyRemote'; data: SyncedData; updatedAt: string }
+  | { type: 'applyRemote'; data: RemoteData }
+  | { type: 'markSynced'; eventIds: string[]; gearIds: string[]; goalUpdatedAt?: string }
   | { type: 'reset' };
 
 const initial: State = {
   hydrated: false,
-  adjustments: [],
-  log: {},
+  pastGoals: [],
+  events: [],
+  gearEvents: [],
   calendar: { enabled: false, eventIds: {} },
   health: { connected: false, activities: [], metrics: {} },
 };
 
-const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+const now = () => new Date().toISOString();
 
-const DATA_ACTIONS: Action['type'][] = ['setProfile', 'addAdjustment', 'setStatus', 'clearStatus', 'reset'];
-
-function reducer(state: State, action: Action): State {
-  const next = baseReducer(state, action);
-  if (DATA_ACTIONS.includes(action.type)) return { ...next, modifiedAt: new Date().toISOString() };
-  return next;
+function mergeById<T extends { id: string; synced?: boolean }>(local: T[], remote: T[]): T[] {
+  const map = new Map(local.map((e) => [e.id, e]));
+  for (const r of remote) map.set(r.id, { ...r, synced: true });
+  return [...map.values()];
 }
 
-function baseReducer(state: State, action: Action): State {
+function reducer(state: State, action: Action): State {
   switch (action.type) {
-    case 'applyRemote':
-      return {
-        ...state,
-        profile: action.data.profile,
-        adjustments: action.data.adjustments ?? [],
-        log: action.data.log ?? {},
-        modifiedAt: action.updatedAt,
-      };
     case 'hydrate':
       return { ...state, ...action.state, hydrated: true };
-    case 'setProfile':
-      return { ...state, profile: action.profile };
-    case 'addAdjustment':
-      return { ...state, adjustments: [...state.adjustments, action.adjustment] };
-    case 'setStatus': {
-      const { session, status } = action;
-      const log = { ...state.log, [session.id]: status };
-      let adjustments = state.adjustments.filter((a) => !(a.type === 'missed' && a.sessionId === session.id));
-      if (status === 'missed') {
-        adjustments = [
-          ...adjustments,
-          { id: uid(), type: 'missed', sessionId: session.id, date: session.date, createdAt: new Date().toISOString() },
-        ];
-      }
-      return { ...state, log, adjustments };
+    case 'setProfile': {
+      const p = action.profile;
+      const g = state.goal;
+      const sameGoal = g && g.status === 'active' && g.profile.race === p.race && g.profile.raceDate === p.raceDate;
+      if (sameGoal) return { ...state, goal: { ...g, profile: p, updatedAt: now(), synced: false } };
+      const t = now();
+      const goal: Goal = { id: uuid(), profile: p, status: 'active', createdAt: t, updatedAt: t };
+      const pastGoals = g ? [...state.pastGoals, { ...g, status: g.status === 'active' ? 'ended' : g.status, updatedAt: t, synced: false } as Goal] : state.pastGoals;
+      return { ...state, goal, pastGoals };
     }
-    case 'clearStatus': {
-      const log = { ...state.log };
-      delete log[action.sessionId];
-      return {
-        ...state,
-        log,
-        adjustments: state.adjustments.filter((a) => !(a.type === 'missed' && a.sessionId === action.sessionId)),
-      };
-    }
+    case 'addEvents':
+      return { ...state, events: [...state.events, ...action.events] };
+    case 'addGearEvents':
+      return { ...state, gearEvents: [...state.gearEvents, ...action.events] };
     case 'setCalendar':
       return { ...state, calendar: action.calendar };
     case 'setHealth':
       return { ...state, health: action.health };
+    case 'applyRemote':
+      return {
+        ...state,
+        goal: action.data.goal ? { ...action.data.goal, synced: true } : state.goal,
+        pastGoals: mergeById(state.pastGoals, action.data.pastGoals),
+        events: mergeById(state.events, action.data.events),
+        gearEvents: mergeById(state.gearEvents, action.data.gearEvents),
+      };
+    case 'markSynced': {
+      const ev = new Set(action.eventIds);
+      const gi = new Set(action.gearIds);
+      return {
+        ...state,
+        events: state.events.map((e) => (ev.has(e.id) ? { ...e, synced: true } : e)),
+        gearEvents: state.gearEvents.map((e) => (gi.has(e.id) ? { ...e, synced: true } : e)),
+        goal: state.goal && action.goalUpdatedAt === state.goal.updatedAt ? { ...state.goal, synced: true } : state.goal,
+        pastGoals: state.pastGoals.map((g) => ({ ...g, synced: true })),
+      };
+    }
     case 'reset':
       return { ...initial, hydrated: true };
   }
 }
 
+/** Converts data saved by the first app version (plain log + adjustments) into goals + events. */
+function migrateLegacy(saved: {
+  profile?: Profile;
+  adjustments?: Adjustment[];
+  log?: SessionLog;
+  calendar?: CalendarState;
+  health?: HealthState;
+}): Partial<State> {
+  const carry: Partial<State> = {};
+  if (saved.calendar) carry.calendar = saved.calendar;
+  if (saved.health) carry.health = saved.health;
+  if (!saved.profile) return carry;
+  const t = now();
+  const goal: Goal = { id: uuid(), profile: saved.profile, status: 'active', createdAt: t, updatedAt: t };
+  const events: SessionEvent[] = [];
+  for (const [sid, st] of Object.entries(saved.log ?? {})) {
+    const adj = (saved.adjustments ?? []).find((a) => a.type === 'missed' && a.sessionId === sid);
+    events.push({
+      id: uuid(),
+      goalId: goal.id,
+      kind: st === 'done' ? 'done' : 'skip',
+      sessionId: sid,
+      sessionDate: adj?.date ?? sid.slice(0, 10),
+      source: 'manual',
+      createdAt: adj?.createdAt ?? t,
+    });
+  }
+  for (const a of saved.adjustments ?? []) {
+    if (a.type === 'missed') continue;
+    events.push({ id: uuid(), goalId: goal.id, kind: 'period', period: { type: a.type, date: a.date, days: a.days, note: a.note }, source: 'manual', createdAt: a.createdAt });
+  }
+  return { ...carry, goal, events };
+}
+
 interface Store extends State {
+  /** inputs of the active goal */
+  profile?: Profile;
   plan?: Plan;
+  adjustments: Adjustment[];
   /** pace zones + race prediction from a race result or Apple Health runs */
   paces?: PaceProfile;
-  /** manual logs + sessions auto-completed from Apple Health */
+  /** done / adjusted per session (manual + Apple Health) */
   status: SessionLog;
-  /** sessionId -> matched activity */
+  /** sessionId -> Apple Health activity that completed it */
   matched: Record<string, Activity>;
+  /** itemId -> bought / skipped / already_had */
+  gearStatus: Record<string, Exclude<GearAction, 'undo'>>;
   setHealth: (h: HealthState) => void;
-  applyRemote: (data: SyncedData, updatedAt: string) => void;
+  applyRemote: (data: RemoteData) => void;
+  markSynced: (eventIds: string[], gearIds: string[], goalUpdatedAt?: string) => void;
   setProfile: (p: Profile) => void;
-  addAdjustment: (a: Omit<Adjustment, 'id' | 'createdAt'>) => void;
-  setStatus: (s: Session, status: SessionStatus) => void;
+  addAdjustment: (a: { type: PeriodType; date: string; days?: number; note?: string }) => void;
+  setStatus: (s: Session, status: SessionStatus, reason?: AdjustReason) => void;
   clearStatus: (sessionId: string) => void;
+  logGear: (itemId: string, action: Exclude<GearAction, 'undo'>, price?: number) => void;
+  undoGear: (itemId: string) => void;
   setCalendar: (c: CalendarState) => void;
   reset: () => void;
 }
@@ -140,65 +206,172 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initial);
 
   useEffect(() => {
-    AsyncStorage.getItem(KEY)
-      .then((raw) => {
-        const saved = raw ? JSON.parse(raw) : {};
-        dispatch({ type: 'hydrate', state: { ...saved, health: saved.health ?? initial.health } });
-      })
-      .catch(() => dispatch({ type: 'hydrate', state: {} }));
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(KEY);
+        if (raw) {
+          const saved = JSON.parse(raw);
+          dispatch({ type: 'hydrate', state: { ...saved, health: saved.health ?? initial.health } });
+          return;
+        }
+        const legacy = await AsyncStorage.getItem(LEGACY_KEY);
+        dispatch({ type: 'hydrate', state: legacy ? migrateLegacy(JSON.parse(legacy)) : {} });
+      } catch {
+        dispatch({ type: 'hydrate', state: {} });
+      }
+    })();
   }, []);
 
   useEffect(() => {
     if (!state.hydrated) return;
     const { hydrated, ...persist } = state;
+    void hydrated;
     AsyncStorage.setItem(KEY, JSON.stringify(persist)).catch(() => {});
   }, [state]);
 
+  const goalId = state.goal?.id;
+  const profile = state.goal?.profile;
+
+  const derived = useMemo(
+    () => (goalId ? deriveFromEvents(state.events, goalId) : { adjustments: [], log: {}, healthDone: {} }),
+    [state.events, goalId],
+  );
+
   const paces = useMemo(
-    () => (state.profile ? buildPaceProfile(state.profile, state.health.activities, todayISO()) : undefined),
-    [state.profile, state.health.activities],
+    () => (profile ? buildPaceProfile(profile, state.health.activities, todayISO()) : undefined),
+    [profile, state.health.activities],
   );
 
   const plan = useMemo(
-    () => (state.profile ? applyPaces(buildPlan(state.profile, state.adjustments), paces, state.profile.race) : undefined),
-    [state.profile, state.adjustments, paces],
+    () => (profile ? applyPaces(buildPlan(profile, derived.adjustments), paces, profile.race) : undefined),
+    [profile, derived.adjustments, paces],
   );
 
+  // New Apple Health matches are recorded once as 'done' events (source: health).
+  useEffect(() => {
+    if (!plan || !goalId || !state.health.activities.length) return;
+    const used = new Set(Object.values(derived.healthDone));
+    const fresh = matchActivities(plan, state.health.activities.filter((a) => !used.has(a.id)), derived.log);
+    const entries = Object.entries(fresh);
+    if (!entries.length) return;
+    const sessions = new Map(plan.weeks.flatMap((w) => w.sessions).map((s) => [s.id, s]));
+    dispatch({
+      type: 'addEvents',
+      events: entries.map(([sid, aid]) => ({
+        id: uuid(),
+        goalId,
+        kind: 'done',
+        sessionId: sid,
+        sessionDate: sessions.get(sid)?.date,
+        source: 'health',
+        activityId: aid,
+        createdAt: now(),
+      })),
+    });
+  }, [plan, goalId, state.health.activities, derived.healthDone, derived.log]);
+
   const matched = useMemo(() => {
-    if (!plan) return {};
-    const ids = matchActivities(plan, state.health.activities, state.log);
     const byId = new Map(state.health.activities.map((a) => [a.id, a]));
     const out: Record<string, Activity> = {};
-    for (const [sid, aid] of Object.entries(ids)) {
+    for (const [sid, aid] of Object.entries(derived.healthDone)) {
       const a = byId.get(aid);
       if (a) out[sid] = a;
     }
     return out;
-  }, [plan, state.health.activities, state.log]);
+  }, [derived.healthDone, state.health.activities]);
 
-  const status = useMemo(() => {
-    const s: SessionLog = { ...state.log };
-    for (const sid of Object.keys(matched)) s[sid] = 'done';
-    return s;
-  }, [state.log, matched]);
+  const gearStatus = useMemo(() => (goalId ? deriveGear(state.gearEvents, goalId) : {}), [state.gearEvents, goalId]);
 
-  const applyRemote = useCallback(
-    (data: SyncedData, updatedAt: string) => dispatch({ type: 'applyRemote', data, updatedAt }),
-    [],
+  const setStatus = useCallback(
+    (session: Session, status: SessionStatus, reason?: AdjustReason) => {
+      if (!goalId) return;
+      dispatch({
+        type: 'addEvents',
+        events: [
+          {
+            id: uuid(),
+            goalId,
+            kind: status === 'done' ? 'done' : 'skip',
+            sessionId: session.id,
+            sessionDate: session.date,
+            reason,
+            oldMinutes: session.minutes,
+            source: 'manual',
+            createdAt: now(),
+          },
+        ],
+      });
+    },
+    [goalId],
   );
-  const setHealth = useCallback((health: HealthState) => dispatch({ type: 'setHealth', health }), []);
-  const setProfile = useCallback((profile: Profile) => dispatch({ type: 'setProfile', profile }), []);
+
+  const clearStatus = useCallback(
+    (sessionId: string) => {
+      if (!goalId) return;
+      const targets = activeSessionEvents(state.events, goalId, sessionId).map((e) => e.id);
+      if (!targets.length) return;
+      dispatch({ type: 'addEvents', events: [{ id: uuid(), goalId, kind: 'undo', sessionId, undoes: targets, source: 'manual', createdAt: now() }] });
+    },
+    [goalId, state.events],
+  );
+
   const addAdjustment = useCallback(
-    (a: Omit<Adjustment, 'id' | 'createdAt'>) =>
-      dispatch({ type: 'addAdjustment', adjustment: { ...a, id: uid(), createdAt: new Date().toISOString() } }),
+    (a: { type: PeriodType; date: string; days?: number; note?: string }) => {
+      if (!goalId) return;
+      dispatch({ type: 'addEvents', events: [{ id: uuid(), goalId, kind: 'period', period: a, source: 'manual', createdAt: now() }] });
+    },
+    [goalId],
+  );
+
+  const logGear = useCallback(
+    (itemId: string, action: Exclude<GearAction, 'undo'>, price?: number) => {
+      if (!goalId) return;
+      dispatch({ type: 'addGearEvents', events: [{ id: uuid(), goalId, itemId, action, price, createdAt: now() }] });
+    },
+    [goalId],
+  );
+
+  const undoGear = useCallback(
+    (itemId: string) => {
+      if (!goalId) return;
+      const targets = activeGearEvents(state.gearEvents, goalId, itemId).map((e) => e.id);
+      if (!targets.length) return;
+      dispatch({ type: 'addGearEvents', events: [{ id: uuid(), goalId, itemId, action: 'undo', undoes: targets, createdAt: now() }] });
+    },
+    [goalId, state.gearEvents],
+  );
+
+  const setProfile = useCallback((p: Profile) => dispatch({ type: 'setProfile', profile: p }), []);
+  const setHealth = useCallback((health: HealthState) => dispatch({ type: 'setHealth', health }), []);
+  const applyRemote = useCallback((data: RemoteData) => dispatch({ type: 'applyRemote', data }), []);
+  const markSynced = useCallback(
+    (eventIds: string[], gearIds: string[], goalUpdatedAt?: string) => dispatch({ type: 'markSynced', eventIds, gearIds, goalUpdatedAt }),
     [],
   );
-  const setStatus = useCallback((session: Session, status: SessionStatus) => dispatch({ type: 'setStatus', session, status }), []);
-  const clearStatus = useCallback((sessionId: string) => dispatch({ type: 'clearStatus', sessionId }), []);
   const setCalendar = useCallback((calendar: CalendarState) => dispatch({ type: 'setCalendar', calendar }), []);
   const reset = useCallback(() => dispatch({ type: 'reset' }), []);
 
-  const value: Store = { ...state, plan, paces, status, matched, setHealth, applyRemote, setProfile, addAdjustment, setStatus, clearStatus, setCalendar, reset };
+  const value: Store = {
+    ...state,
+    profile,
+    plan,
+    adjustments: derived.adjustments,
+    paces,
+    status: derived.log,
+    matched,
+    gearStatus,
+    setHealth,
+    applyRemote,
+    markSynced,
+    setProfile,
+    addAdjustment,
+    setStatus,
+    clearStatus,
+    logGear,
+    undoGear,
+    setCalendar,
+    reset,
+  };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

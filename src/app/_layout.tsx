@@ -21,6 +21,7 @@ export default function RootLayout() {
           <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
             <Stack.Screen name="index" />
             <Stack.Screen name="onboarding" />
+            <Stack.Screen name="save-plan" />
             <Stack.Screen name="(tabs)" />
             <Stack.Screen name="report" options={{ presentation: 'modal' }} />
           </Stack>

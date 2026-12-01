@@ -11,8 +11,10 @@ import { colors, space } from '../../ui/theme';
 
 const money = (n: number) => `$${Math.round(n)}`;
 
+const GEAR_LABEL = { bought: 'bought', already_had: 'already had', skipped: 'skipped' } as const;
+
 export default function GearScreen() {
-  const { profile, plan } = useStore();
+  const { profile, plan, gearStatus, logGear, undoGear } = useStore();
   const gear = useMemo(() => (profile && plan ? buildGearPlan(profile, plan, today()) : undefined), [profile, plan]);
   if (!profile || !plan || !gear) return <Screen><Muted>Loading…</Muted></Screen>;
   const fuel = raceDayFuel(profile);
@@ -36,6 +38,13 @@ export default function GearScreen() {
             ? `The essentials are ${money(-gear.remaining)} over your budget. See the cheaper options below.`
             : `${money(gear.remaining)} left over — you don't need to spend it.`}
         </Muted>
+        {Object.keys(gearStatus).length ? (
+          <Muted>
+            Checklist: {Object.values(gearStatus).filter((x) => x === 'bought').length} bought ·{' '}
+            {Object.values(gearStatus).filter((x) => x === 'already_had').length} already had ·{' '}
+            {Object.values(gearStatus).filter((x) => x === 'skipped').length} skipped
+          </Muted>
+        ) : null}
       </Card>
 
       <View style={{ gap: space.sm }}>
@@ -62,7 +71,23 @@ export default function GearScreen() {
                 Skip: {p.skippedPremium.label} (~{money(p.skippedPremium.price)}) — not needed for your goal.
               </Muted>
             ) : null}
-            {p.tier.search ? (
+            {gearStatus[p.item.id] ? (
+              <Row style={{ justifyContent: 'space-between' }}>
+                <Badge
+                  text={GEAR_LABEL[gearStatus[p.item.id]]}
+                  color={gearStatus[p.item.id] === 'skipped' ? colors.muted : colors.green}
+                  bg={gearStatus[p.item.id] === 'skipped' ? colors.cardHigh : colors.greenSoft}
+                />
+                <Button small variant="ghost" title="Undo" onPress={() => undoGear(p.item.id)} />
+              </Row>
+            ) : (
+              <Row>
+                <Button small variant="secondary" title="Bought" style={{ flex: 1 }} onPress={() => logGear(p.item.id, 'bought', p.total)} />
+                <Button small variant="secondary" title="Already have" style={{ flex: 1.3 }} onPress={() => logGear(p.item.id, 'already_had')} />
+                <Button small variant="ghost" title="Skip" style={{ flex: 0.8 }} onPress={() => logGear(p.item.id, 'skipped')} />
+              </Row>
+            )}
+            {p.tier.search && !gearStatus[p.item.id] ? (
               <Button small variant="secondary" title="Find the best price" onPress={() => Linking.openURL(shoppingUrl(p.tier.search!))} />
             ) : null}
           </Card>

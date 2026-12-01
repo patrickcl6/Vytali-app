@@ -1,27 +1,19 @@
-import * as AppleAuthentication from 'expo-apple-authentication';
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { View } from 'react-native';
 
-import { appleSignInAvailable, deleteAccount, sendEmailCode, signInWithApple, signOut, verifyEmailCode } from '../lib/auth';
+import { deleteAccount, signOut } from '../lib/auth';
 import { useAuth } from '../state/auth';
 import { useStore } from '../state/store';
-import { Badge, Body, Button, Card, Field, Label, Muted, Row } from './kit';
+import { Badge, Body, Button, Card, Label, Muted, Row } from './kit';
+import { SignInForm } from './SignInForm';
 import { colors, space } from './theme';
 
 export function AccountCard() {
   const { enabled, session, syncStatus, syncError } = useAuth();
   const { reset } = useStore();
-  const [apple, setApple] = useState(false);
-  const [email, setEmail] = useState('');
-  const [code, setCode] = useState('');
-  const [codeSent, setCodeSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
-
-  useEffect(() => {
-    appleSignInAvailable().then(setApple).catch(() => setApple(false));
-  }, []);
 
   if (!enabled) return null;
 
@@ -85,48 +77,8 @@ export function AccountCard() {
   return (
     <Card>
       <Label>Account</Label>
-      <Muted>Optional. Back up your plan and get it back on a new phone. Health data never leaves your phone.</Muted>
-      {apple ? (
-        <AppleAuthentication.AppleAuthenticationButton
-          buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
-          buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.WHITE}
-          cornerRadius={12}
-          style={{ height: 46 }}
-          onPress={() => run(signInWithApple)}
-        />
-      ) : null}
-      {!codeSent ? (
-        <>
-          <Field
-            label="Or use your email"
-            value={email}
-            onChangeText={setEmail}
-            placeholder="you@example.com"
-            autoCapitalize="none"
-            keyboardType="email-address"
-            autoComplete="email"
-          />
-          <Button
-            small
-            variant="secondary"
-            title="Send me a code"
-            disabled={busy || !/.+@.+\..+/.test(email)}
-            onPress={() => run(async () => {
-              await sendEmailCode(email);
-              setCodeSent(true);
-            }, 'Check your inbox for a 6-digit code.')}
-          />
-        </>
-      ) : (
-        <>
-          <Field label="6-digit code" value={code} onChangeText={setCode} keyboardType="number-pad" autoComplete="one-time-code" />
-          <Row>
-            <Button small variant="secondary" title="Back" style={{ flex: 1 }} onPress={() => setCodeSent(false)} />
-            <Button small title="Sign in" style={{ flex: 2 }} disabled={busy || code.trim().length < 6} onPress={() => run(() => verifyEmailCode(email, code))} />
-          </Row>
-        </>
-      )}
-      {msg ? <Muted style={{ color: msg.error ? colors.red : colors.green }}>{msg.text}</Muted> : null}
+      <Muted>Back up your plan and history and get them back on a new phone. Health data never leaves your phone.</Muted>
+      <SignInForm />
     </Card>
   );
 }

@@ -8,6 +8,7 @@ import { RACE_LIST, RACES } from '../engine/races';
 import type { Level, Profile, RaceId, TimeOfDay, Weekday } from '../engine/types';
 import { fitnessFromActivities } from '../engine/activities';
 import { formatDuration } from '../engine/paces';
+import { useAuth } from '../state/auth';
 import { useStore } from '../state/store';
 import { useHealthSync, type HealthSnapshot } from '../state/useHealthSync';
 import { Body, Button, Card, Chip, Field, H1, H2, Label, Muted, Progress, Row, Screen, Wrap } from '../ui/kit';
@@ -57,6 +58,7 @@ function isValidDate(s: string) {
 export default function Onboarding() {
   const { profile, setProfile, health } = useStore();
   const healthSync = useHealthSync();
+  const auth = useAuth();
   const [healthMsg, setHealthMsg] = useState<string | null>(null);
   const editing = !!profile;
   const [step, setStep] = useState(0);
@@ -127,7 +129,7 @@ export default function Onboarding() {
       recentRace: raceKm && parseTime(raceTime) ? { distanceKm: raceKm, minutes: parseTime(raceTime)! } : undefined,
     };
     setProfile(p);
-    router.replace('/today');
+    router.replace(!editing && auth.enabled && !auth.session ? '/save-plan' : '/today');
   };
 
   const next = () => (step < STEPS.length - 1 ? setStep(step + 1) : finish());
