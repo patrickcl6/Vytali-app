@@ -1,3 +1,4 @@
+import { quote, type Quote } from './deals';
 import { gelsNeeded } from './fuel';
 import { RACES, type Sport } from './races';
 import type { Plan, Profile, RaceId } from './types';
@@ -90,7 +91,7 @@ export const CATALOG: GearItem[] = [
     why: 'Any working road bike does the job for your first triathlons. Fit matters more than weight.',
     tiers: [
       { label: 'Borrow or rent', example: 'Borrow from a friend or rent for race day', price: 0 },
-      { label: 'Used aluminium road bike', example: 'Second-hand aluminium road bike with a fit check', price: 500, search: 'used road bike' },
+      { label: 'Budget aluminium road bike', example: 'New entry aluminium road bike, or a used one with a fit check', price: 500, search: 'aluminium road bike' },
       { label: 'New carbon tri bike', example: 'New carbon triathlon bike', price: 3000, search: 'triathlon bike' },
     ],
     recommended: 1,
@@ -185,7 +186,12 @@ export interface GearPick {
   quantity: number;
   total: number;
   status: 'pick' | 'over_budget';
+  /** real-offer pricing for the chosen tier */
+  quote: Quote;
   skippedPremium?: GearTier;
+  premiumQuote?: Quote;
+  /** what skipping the premium tier saves, in USD */
+  savedVsPremium: number;
 }
 
 export interface GearPlan {
@@ -195,6 +201,12 @@ export interface GearPlan {
   total: number;
   budget: number;
   remaining: number;
+  /** total saved by not buying the premium upsell on every pick */
+  savedVsPremium: number;
+  /** total saved vs retailers' list prices on the deals we picked */
+  savedVsList: number;
+  /** how many picks are priced from real offers */
+  livePicks: number;
 }
 
 const GEL_PRICE = 1.75;
@@ -206,10 +218,12 @@ function applies(item: GearItem, p: Profile): boolean {
   return true;
 }
 
+
 export function buildGearPlan(p: Profile, plan: Plan, fromDate: string): GearPlan {
   const relevant = CATALOG.filter((i) => applies(i, p));
   const owned = relevant.filter((i) => p.ownedGear.includes(i.id));
   const needed = relevant.filter((i) => !p.ownedGear.includes(i.id));
+  const tierQuote = (item: GearItem, index: number, qty: number) => quote(item.id, index, item.tiers[index].price, qty, p.race);
 
   // Gels are a consumable sized from the actual plan.
   const gels = gelsNeeded(plan, fromDate);
@@ -219,7 +233,10 @@ export function buildGearPlan(p: Profile, plan: Plan, fromDate: string): GearPla
     category: 'fuel',
     priority: 1,
     why: `Sized from your plan: ${gels} gels for long sessions and race day. Buy in bulk — it is far cheaper than single gels.`,
-    tiers: [{ label: 'Bulk box', example: 'Bulk box of energy gels', price: GEL_PRICE, search: 'energy gels bulk box' }],
+    tiers: [
+      { label: 'Bulk box', example: 'Bulk box of energy gels', price: GEL_PRICE, search: 'energy gels bulk box' },
+      { label: 'Pro hydrogel', example: 'Premium hydrogel energy gels', price: 3.75, search: 'hydrogel energy gel' },
+    ],
     recommended: 0,
   };
   if (gels > 0) needed.push(gelItem);
@@ -232,24 +249,41 @@ export function buildGearPlan(p: Profile, plan: Plan, fromDate: string): GearPla
   for (const item of needed) {
     const qty = item.id === 'gels' ? gels : 1;
     let tierIndex = item.recommended;
-    while (tierIndex > 0 && item.tiers[tierIndex].price * qty > remaining) tierIndex--;
+    let q = tierQuote(item, tierIndex, qty);
+    while (tierIndex > 0 && q.total > remaining) {
+      tierIndex--;
+      q = tierQuote(item, tierIndex, qty);
+    }
     const tier = item.tiers[tierIndex];
-    const total = Math.round(tier.price * qty * 100) / 100;
-    const premium = item.tiers.length - 1 > item.recommended ? item.tiers[item.tiers.length - 1] : undefined;
+    const premiumIndex = item.tiers.length - 1 > item.recommended ? item.tiers.length - 1 : undefined;
+    const premium = premiumIndex !== undefined ? item.tiers[premiumIndex] : undefined;
+    const premiumQuote = premiumIndex !== undefined ? tierQuote(item, premiumIndex, qty) : undefined;
+    const savedVsPremium = premiumQuote ? Math.max(0, Math.round(premiumQuote.total - q.total)) : 0;
+    const base = { item, tier, quantity: qty, total: q.total, quote: q, skippedPremium: premium, premiumQuote, savedVsPremium };
 
-    if (total <= remaining) {
-      picks.push({ item, tier, quantity: qty, total, status: 'pick', skippedPremium: premium });
-      remaining -= total;
+    if (q.total <= remaining) {
+      picks.push({ ...base, status: 'pick' });
+      remaining -= q.total;
     } else if (item.priority === 1) {
-      picks.push({ item, tier, quantity: qty, total, status: 'over_budget', skippedPremium: premium });
-      remaining -= total;
+      picks.push({ ...base, status: 'over_budget' });
+      remaining -= q.total;
     } else {
       skipped.push(item);
     }
   }
 
   const total = picks.reduce((s, x) => s + x.total, 0);
-  return { picks, skipped, owned, total: Math.round(total), budget: p.budget, remaining: Math.round(p.budget - total) };
+  return {
+    picks,
+    skipped,
+    owned,
+    total: Math.round(total),
+    budget: p.budget,
+    remaining: Math.round(p.budget - total),
+    savedVsPremium: picks.reduce((s, x) => s + x.savedVsPremium, 0),
+    savedVsList: Math.round(picks.reduce((s, x) => s + (x.quote.listTotal ? x.quote.listTotal - x.total : 0), 0)),
+    livePicks: picks.filter((x) => x.quote.live).length,
+  };
 }
 
 export function shoppingUrl(query: string): string {
